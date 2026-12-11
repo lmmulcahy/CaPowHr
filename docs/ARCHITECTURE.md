@@ -6,11 +6,13 @@ it in the same PR as any structural change. `/drift` audits it.
 ## Targets
 | Target | Platform | Role |
 |---|---|---|
-| `CaPowHr Watch App` | watchOS 11.5+ | The app. Bundle `com.MulcahyHeavyIndustries.CaPowHr.watchkitapp`, version 3.0 |
+| `CaPowHr Watch App` | watchOS 11.5+ | The app. Bundle `<prefix>.CaPowHr.watchkitapp` (identity below), version 3.0 |
 | `CaPowHrComplicationsExtension` | watchOS | WidgetKit complication: "Start <last type>" deep link |
 | `CaPowHr` | iOS | Empty App Store container for the watch-only app (no code) |
 | `CaPowHr Watch AppTests` | watchOS | Swift Testing unit tests (parsers, estimators, energy, FIT) |
 | `CaPowHr Watch AppUITests` | watchOS | Xcode-template launch tests only |
+
+**Identity** (`docs/specs/app-identity.md`): the project's base configuration is `Config/Identity.xcconfig`. It sets `DEVELOPMENT_TEAM` (`UX8Q7W992R`), `CAPOWHR_BUNDLE_PREFIX` (`com.MulcahyHeavyIndustries`) and `CAPOWHR_APP_GROUP = group.<prefix>.CaPowHr`, then includes the optional `Identity.fork.xcconfig` (a fork's committed values) and gitignored `Identity.local.xcconfig` (one machine). Bundle IDs, both entitlements and the `CaPowHrAppGroup` Info.plist key use these settings; Swift reads the App Group through `AppIdentity`.
 
 Scheme `CaPowHr Watch App` builds/tests everything. Swift 5 mode, no third-party dependencies.
 
@@ -70,7 +72,7 @@ HealthKit ◄──samples── HealthKitManager ◄──── WorkoutManager
 | | `fitExportEnabled`, `stravaSyncEnabled` | `@AppStorage` | Bool |
 | | `bikeMetricsLayout`, `treadmillMetricsLayout`, `rowerMetricsLayout` | `WorkoutMetricsLayout` | `[String]` of 4 metric raw values |
 | | `trustedBLEDevices` | `TrustedDeviceStore` | JSON `[TrustedDevice]` (id, name, deviceType, lastConnectedAt) |
-| App Group `group.com.MulcahyHeavyIndustries.CaPowHr` | `lastWorkoutType` | mirrored for the complication | same raw values |
+| App Group `$(CAPOWHR_APP_GROUP)` (Info.plist `CaPowHrAppGroup`) | `lastWorkoutType` | mirrored for the complication | same raw values |
 | Keychain service `com.capowhr.strava` | `strava_access_token`, `strava_refresh_token`, `strava_expires_at`, `strava_athlete_id` | `StravaAuthManager` via `KeychainStore` | strings |
 | HealthKit (write) | workout; heartRate, cyclingPower, cyclingCadence, activeEnergyBurned, distanceCycling, distanceWalkingRunning, runningSpeed, walkingSpeed | `HealthKitManager` | HK samples |
 | Files | `Documents/BLELogs/ble-session-<ts>.jsonl` | `BluetoothLogManager` | JSON Lines `BLELogRecord` |

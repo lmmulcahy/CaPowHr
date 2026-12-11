@@ -1,0 +1,21 @@
+// App identity: signing team, bundle-ID prefix and App Group
+// (docs/specs/app-identity.md). The project's Debug and Release configurations
+// are based on this file, so every target gets these values. Bundle IDs are
+// <prefix>.CaPowHr (iPhone), <prefix>.CaPowHr.watchkitapp (watch),
+// <prefix>.CaPowHr.watchkitapp.complications, and <prefix>.CaPowHr-<Target>
+// for test targets. The App Group is group.<prefix>.CaPowHr.
+//
+// The defaults are upstream's App Store app. To build under your own team,
+// put DEVELOPMENT_TEAM and CAPOWHR_BUNDLE_PREFIX in
+// Config/Identity.local.xcconfig (gitignored). Set the team there, not in
+// Xcode's Signing tab: the tab writes a per-target team that overrides this
+// file.
+
+DEVELOPMENT_TEAM = UX8Q7W992R
+CAPOWHR_BUNDLE_PREFIX = com.MulcahyHeavyIndustries
+CAPOWHR_APP_GROUP = group.$(CAPOWHR_BUNDLE_PREFIX).CaPowHr
+
+// A fork's own identity, committed on the fork's branch only.
+#include? "Identity.fork.xcconfig"
+// This machine only (gitignored).
+#include? "Identity.local.xcconfig"

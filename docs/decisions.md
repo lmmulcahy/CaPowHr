@@ -56,3 +56,8 @@ history and code during workflow setup. **[?]** marks reasons inferred, not reco
 - **Decision:** Full-Path changes go `/spec` → approval → `/build` (tests first, human-locked) → `/ship` (verify + independent reviewer). Enforcement by hooks: `scripts/verify.sh` gate on Stop and pre-commit, PreToolUse test lock.
 - **Why:** The owner approves specs and uses the app rather than reading diffs; correctness has to be enforced mechanically.
 - **Rejected:** Running the full verify on every Stop (90 s per reply). Instead it runs only when the build-relevant fingerprint changed. Also rejected adding SwiftLint during setup (new dependency).
+
+### 2026-12-11 — App identity from `Config/Identity.xcconfig`
+- **Decision:** The signing team, bundle-ID prefix and App Group come from build settings in `Config/Identity.xcconfig`, the project's base configuration. Its defaults are this app's identity. It optionally includes `Identity.fork.xcconfig` (a fork's committed values) and the gitignored `Identity.local.xcconfig` (one machine). The App Group is always `group.<prefix>.CaPowHr`; Swift reads it from Info.plist (`AppIdentity`). Spec: `docs/specs/app-identity.md`.
+- **Why:** The identity was typed into the project file, both entitlements and two Swift files, so building under another team meant editing all of them, and those edits leaked into any PR that touched the project.
+- **Rejected:** Hard-coding the App Group with `#if`; editing identity per checkout.

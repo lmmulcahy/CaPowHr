@@ -7,3 +7,4 @@
 # Pre-existing suites (approved before the spec workflow began)
 CaPowHr Watch AppTests/CaPowHr_Watch_AppTests.swift
 CaPowHr Watch AppUITests/*.swift
+CaPowHr Watch AppTests/AppIdentityTests.swift

@@ -66,8 +66,10 @@ enum WorkoutSaveMode: String, CaseIterable, Identifiable {
 enum AppSettings {
     /// App Group shared with the complications extension (a separate process with
     /// its own UserDefaults domain — anything the complication needs must go here).
-    static let appGroupIdentifier = "group.com.MulcahyHeavyIndustries.CaPowHr"
-    static let sharedDefaults = UserDefaults(suiteName: appGroupIdentifier)
+    /// Comes from the build (Config/Identity.xcconfig → Info.plist); nil only if
+    /// the build didn't set it, which loses the complication mirror, nothing else.
+    static let appGroupIdentifier: String? = AppIdentity.appGroup(in: Bundle.main.infoDictionary)
+    static let sharedDefaults = appGroupIdentifier.flatMap { UserDefaults(suiteName: $0) }
 
     static let heartRateSourceKey = "heartRateSource"
     static let distanceUnitKey = "distanceUnit"
