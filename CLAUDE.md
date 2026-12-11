@@ -10,7 +10,7 @@ Product: `docs/PRD.md`. How the loop works: `docs/WORKFLOW.md`.
 - Build: `xcodebuild build-for-testing -project CaPowHr.xcodeproj -scheme "CaPowHr Watch App" -destination id=<watch sim udid>`
 - Unit tests: `... test-without-building -only-testing:"CaPowHr Watch AppTests"`
 - Typecheck = the build. Lint: none configured (SwiftLint not installed).
-- Pick simulators by **UDID**, not name; two watchOS 27.0 runtimes make names ambiguous. Override: `VERIFY_DEST=id=<udid>`.
+- Pick simulators by **UDID**, not name; two watchOS 27.0 runtimes make names ambiguous. Override: `VERIFY_DEST=id=<udid>` / `VERIFY_IOS_DEST`, or set preferred UDIDs in an optional `scripts/sim-pair.env`. Never erase a simulator.
 - New clone/worktree: `scripts/setup.sh` (installs `.githooks/`).
 
 ## Architecture boundaries (details: `docs/ARCHITECTURE.md`)
@@ -53,5 +53,6 @@ Update `STATE.md` at session end (snapshot, not log).
 - `HeartRateSource.bike` raw value `"bike"` is stored on users' watches; renaming the case label is fine, the raw value is not.
 - The complication reads `lastWorkoutType` from the App Group, so write it through `AppSettings.lastWorkoutType` only.
 - FTMS fields are optional per flags bit; a missing field must not shift later offsets. Test with real captured hex frames.
-- Apple owns calories by default (Move ring); machine energy only when the user picks Equipment.
+- Cycling calories: Power owns them by default (watts × s ÷ 1004); Apple's estimate needs Active/Basal Energy read access or it saves 0.
 - Real-device behavior (BLE background, HealthKit save) can't be proven in the simulator; say so in the PR Dogfood notes.
+- Set the team and bundle prefix in `Config/Identity.local.xcconfig`, never in Xcode's Signing tab or App Groups editor: they write literal values over the `Config/Identity.xcconfig` settings.

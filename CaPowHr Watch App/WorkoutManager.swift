@@ -8,6 +8,9 @@
 import Foundation
 import HealthKit
 import CoreBluetooth
+#if DEBUG
+import os
+#endif
 
 struct ScannedDevice: Identifiable, Hashable {
     let id: UUID
@@ -95,6 +98,14 @@ class WorkoutManager: NSObject, ObservableObject {
     private var hasSeenCSCDistance: Bool = false
     private var lastSpeedForCSCCalibrationMps: Double?
     private var energyOwnership = EnergyOwnership()
+    /// Power-based energy (Calorie Source = Power, cycling). See calorie-fix spec.
+    private var powerEnergy = PowerEnergyAccumulator()
+    /// Apple's collected total when power took ownership; the display continues from it.
+    private var powerHandoverKcal: Double = 0
+    #if DEBUG
+    private var virtualBikeTimer: Timer?
+    private var hasRunScriptedRide = false
+    #endif
     /// Latest running total Apple's data source has collected into the builder.
     private var appleCollectedEnergyKcal: Double = 0
     private var prefersEquipmentHeartRate: Bool = false
@@ -190,6 +201,9 @@ class WorkoutManager: NSObject, ObservableObject {
                         self.zeroStaleMetrics()
                     }
                     self.workoutTimer.start()
+                    #if DEBUG
+                    self.startVirtualBikeIfConfigured()
+                    #endif
 
                     self.lastEnergyUpdateTime = Date()
                     // Note: Do NOT initialize lastDistanceUpdateTime here. If the bike
@@ -227,9 +241,14 @@ class WorkoutManager: NSObject, ObservableObject {
         lastEnergyUpdateTime = nil
         // Read the Calorie Source setting once per workout, so changing it mid-ride
         // can't move ownership under a session that is already recording.
-        energyOwnership.allowsMachineOwnership = (AppSettings.calorieSource == .equipment)
+        let calorieSource = AppSettings.calorieSource
+        energyOwnership.allowsMachineOwnership = (calorieSource == .equipment)
+        // Power-based calories are calibrated for cycling only (AC17).
+        energyOwnership.allowsPowerOwnership = (calorieSource == .power && currentWorkoutType == .indoorCycle)
         energyOwnership.reset()
         appleCollectedEnergyKcal = 0
+        powerEnergy.reset()
+        powerHandoverKcal = 0
     }
 
     private func resetHeartRateTracking() {
@@ -254,6 +273,9 @@ class WorkoutManager: NSObject, ObservableObject {
             self.zeroStaleMetrics()
         }
         workoutTimer.start()
+        #if DEBUG
+        startVirtualBikeIfConfigured()
+        #endif
 
         lastEnergyUpdateTime = Date()
         // Note: Do NOT initialize lastDistanceUpdateTime here. See comment in startWorkout().
@@ -267,6 +289,10 @@ class WorkoutManager: NSObject, ObservableObject {
         isWorkoutPaused = true
         workoutTimer.pause()
         if !isDisplayOnlyMode {
+            // AC14: book power energy up to the pause; nothing accrues while paused
+            // (the rebaseline also keeps a Stop shortly after the pause from booking it).
+            flushPowerEnergy(at: Date())
+            powerEnergy.rebaseline()
             hkManager.pauseWorkout()
         }
     }
@@ -283,6 +309,7 @@ class WorkoutManager: NSObject, ObservableObject {
         // first post-resume packet.
         lastEnergyUpdateTime = Date()
         energyOwnership.rebaseline()
+        powerEnergy.rebaseline()
         lastDistanceUpdateTime = nil
         distanceEstimator.reset()
         cscDistanceEstimator.rebaseline()
@@ -319,7 +346,23 @@ class WorkoutManager: NSObject, ObservableObject {
             isDisplayOnlyMode: false
         )
         workoutSummary = summary
+        #if DEBUG
+        stopVirtualBike()
+        #endif
 
+        // AC15: write the last power-energy interval before ending collection, so
+        // the saved workout includes it.
+        if let interval = takeFinalPowerEnergy(at: Date()) {
+            logPowerEnergy(interval, note: "final")
+            hkManager.addEnergyBurnedSample(interval.kcal, start: interval.start, end: interval.end) { [weak self] in
+                self?.endCollectionAfterStop()
+            }
+        } else {
+            endCollectionAfterStop()
+        }
+    }
+
+    private func endCollectionAfterStop() {
         hkManager.endWorkoutCollection { success, error in
             if let error = error {
                 print("Error ending workout collection: \(error.localizedDescription)")
@@ -346,6 +389,9 @@ class WorkoutManager: NSObject, ObservableObject {
 
     private func finalizeStoppedWorkout(save: Bool) {
         DispatchQueue.main.async {
+            #if DEBUG
+            self.stopVirtualBike()
+            #endif
             self.isWorkoutActive = false
             self.isWorkoutPaused = false
             self.isAwaitingSave = false
@@ -581,6 +627,115 @@ class WorkoutManager: NSObject, ObservableObject {
     }
 }
 
+// MARK: - Power-based energy (calorie-fix spec)
+extension WorkoutManager {
+    /// Hands `activeEnergyBurned` to power on the first reading above 0 W (when
+    /// Calorie Source = Power), then books power energy in intervals (AC12–AC13).
+    fileprivate func handlePowerEnergy(watts: Double, at now: Date) {
+        if energyOwnership.applyPower(watts: watts) == .takeOwnership {
+            hkManager.stopCollectingActiveEnergy()
+            // Keep whatever Apple already collected; continue the display from it.
+            powerHandoverKcal = appleCollectedEnergyKcal
+            #if DEBUG
+            EnergyDebugLog.logger.notice("power took ownership: appleCollectedKcal=\(self.powerHandoverKcal, privacy: .public)")
+            #endif
+        }
+        guard energyOwnership.source == .powerEstimate else { return }
+
+        if let interval = powerEnergy.record(watts: watts, at: now) {
+            writePowerEnergy(interval)
+        }
+        let shown = powerHandoverKcal + powerEnergy.totalKcal
+        DispatchQueue.main.async { self.activeEnergyKcal = shown }
+    }
+
+    /// Writes pending power energy up to `time` (AC14).
+    fileprivate func flushPowerEnergy(at time: Date) {
+        guard let interval = takeFinalPowerEnergy(at: time) else { return }
+        writePowerEnergy(interval)
+    }
+
+    /// The pending power-energy interval up to `time`, if power owns energy.
+    fileprivate func takeFinalPowerEnergy(at time: Date) -> EnergyInterval? {
+        guard !isDisplayOnlyMode, energyOwnership.source == .powerEstimate else { return nil }
+        return powerEnergy.flush(at: time)
+    }
+
+    private func writePowerEnergy(_ interval: EnergyInterval) {
+        logPowerEnergy(interval, note: "write")
+        hkManager.addEnergyBurnedSample(interval.kcal, start: interval.start, end: interval.end)
+    }
+
+    fileprivate func logPowerEnergy(_ interval: EnergyInterval, note: String) {
+        #if DEBUG
+        let seconds = interval.end.timeIntervalSince(interval.start)
+        EnergyDebugLog.logger.notice("power energy \(note, privacy: .public): kcal=\(interval.kcal, privacy: .public) seconds=\(seconds, privacy: .public) totalKcal=\(self.powerEnergy.totalKcal, privacy: .public)")
+        #endif
+    }
+
+    #if DEBUG
+    /// Debug-only fake bike for the simulator (AC19). Feeds the configured power,
+    /// cadence and speed once per second through the same entry points real
+    /// Bluetooth uses, until the workout stops.
+    fileprivate func startVirtualBikeIfConfigured() {
+        let config = VirtualBikeConfig()
+        guard config.isEnabled, currentWorkoutType == .indoorCycle else { return }
+        EnergyDebugLog.logger.notice("virtual bike on: watts=\(config.watts, privacy: .public) cadence=\(config.cadenceRpm, privacy: .public) speedMps=\(config.speedMps, privacy: .public)")
+        virtualBikeTimer?.invalidate()
+        virtualBikeTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self, self.isWorkoutActive else { return }
+            self.btDidUpdatePower(watts: config.watts)
+            self.btDidUpdateCadence(rpm: config.cadenceRpm)
+            self.btDidUpdateSpeed(mps: config.speedMps)
+        }
+    }
+
+    fileprivate func stopVirtualBike() {
+        virtualBikeTimer?.invalidate()
+        virtualBikeTimer = nil
+    }
+
+    /// Debug-only scripted ride (AC23): start an Indoor Cycle, optionally pause and
+    /// resume once, then stop and save, through the same methods the buttons call.
+    /// Runs at most once per app launch.
+    func runScriptedRideIfConfigured() {
+        let script = ScriptedRideConfig()
+        guard script.isEnabled, !hasRunScriptedRide else { return }
+        hasRunScriptedRide = true
+        EnergyDebugLog.logger.notice("scripted ride: ride=\(script.rideSeconds, privacy: .public)s pauseAt=\(script.pauseAtSeconds, privacy: .public)s pause=\(script.pauseSeconds, privacy: .public)s stopAt=\(script.stopAtSeconds, privacy: .public)s")
+
+        let main = DispatchQueue.main
+        main.asyncAfter(deadline: .now() + script.startDelaySeconds) { [weak self] in
+            guard let self, !self.isWorkoutActive else { return }
+            EnergyDebugLog.logger.notice("scripted ride: start")
+            self.startWorkout(type: .indoorCycle)
+
+            if script.hasPause {
+                main.asyncAfter(deadline: .now() + script.pauseAtSeconds) { [weak self] in
+                    EnergyDebugLog.logger.notice("scripted ride: pause")
+                    self?.pauseWorkout()
+                }
+                main.asyncAfter(deadline: .now() + script.pauseAtSeconds + script.pauseSeconds) { [weak self] in
+                    EnergyDebugLog.logger.notice("scripted ride: resume")
+                    self?.resumeWorkout()
+                }
+            }
+            main.asyncAfter(deadline: .now() + script.stopAtSeconds) { [weak self] in
+                guard let self, self.isWorkoutActive else {
+                    EnergyDebugLog.logger.notice("scripted ride: no active workout at stop time")
+                    return
+                }
+                // Display-only workouts have nothing to save (no Health permission).
+                let canSave = !self.isDisplayOnlyMode
+                EnergyDebugLog.logger.notice("scripted ride: stop, save=\(canSave, privacy: .public)")
+                self.stopWorkout()
+                if canSave { self.confirmSaveWorkout() }
+            }
+        }
+    }
+    #endif
+}
+
 // MARK: - BluetoothManagerDelegate
 extension WorkoutManager: BluetoothManagerDelegate {
     /// EMA factor for displayed RSSI. New samples get this weight; previous smoothed value gets (1 - alpha).
@@ -723,6 +878,9 @@ extension WorkoutManager: BluetoothManagerDelegate {
         // accrue energy; resumeWorkout() re-baselines the accumulators.
         guard !isWorkoutPaused else { return }
         hkManager.addPowerSample(watts)
+        if !isDisplayOnlyMode {
+            handlePowerEnergy(watts: watts, at: Date())
+        }
 
         // Display-only mode has no HKWorkoutBuilder, so Apple's data source never runs and
         // nothing else would populate the calories card. Estimate it from mechanical power.

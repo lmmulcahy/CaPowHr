@@ -19,6 +19,9 @@ struct CaPowHr_Watch_AppApp: App {
             .onOpenURL { url in
                 handleDeepLink(url)
             }
+            #if DEBUG
+            .onAppear { workoutManager.runScriptedRideIfConfigured() }
+            #endif
         }
     }
 
