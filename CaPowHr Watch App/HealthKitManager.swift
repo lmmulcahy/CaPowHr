@@ -1,5 +1,8 @@
 import Foundation
 import HealthKit
+#if DEBUG
+import os
+#endif
 
 protocol HealthKitManagerDelegate: AnyObject {
     func hkDidUpdateHeartRate(_ bpm: Double)
@@ -36,8 +39,13 @@ final class HealthKitManager: NSObject {
             return
         }
 
+        // Energy read access matches Apple's workout sample code: the live data
+        // source's active and basal energy estimates may not be collected without it
+        // (calorie-fix AC24).
         let typesToRead: Set<HKObjectType> = [
-            HKObjectType.quantityType(forIdentifier: .heartRate)!
+            HKObjectType.quantityType(forIdentifier: .heartRate)!,
+            HKObjectType.quantityType(forIdentifier: .activeEnergyBurned)!,
+            HKObjectType.quantityType(forIdentifier: .basalEnergyBurned)!
         ]
 
         let typesToWrite: Set<HKSampleType> = [
@@ -153,7 +161,12 @@ final class HealthKitManager: NSObject {
     }
 
     func finishWorkout(completion: @escaping (Bool, Error?) -> Void) {
-        workoutBuilder?.finishWorkout { _, error in
+        workoutBuilder?.finishWorkout { workout, error in
+            #if DEBUG
+            let savedKcal = workout?.statistics(for: HKQuantityType(.activeEnergyBurned))?
+                .sumQuantity()?.doubleValue(for: .kilocalorie())
+            EnergyDebugLog.logger.notice("finishWorkout: saved=\(workout != nil, privacy: .public) activeEnergyKcal=\(savedKcal ?? -1, privacy: .public)")
+            #endif
             if let error = error {
                 print("Error finishing workout: \(error.localizedDescription)")
                 completion(false, error)
@@ -246,12 +259,19 @@ final class HealthKitManager: NSObject {
         }
     }
 
-    func addEnergyBurnedSample(_ kiloCalories: Double, start: Date, end: Date) {
-        guard let type = HKQuantityType.quantityType(forIdentifier: .activeEnergyBurned) else { return }
+    /// `completion` runs once the sample has been handed to the builder (or at once
+    /// if there's no builder), so callers can order it before `endWorkoutCollection`.
+    func addEnergyBurnedSample(_ kiloCalories: Double, start: Date, end: Date, completion: (() -> Void)? = nil) {
+        guard let builder = workoutBuilder,
+              let type = HKQuantityType.quantityType(forIdentifier: .activeEnergyBurned) else {
+            completion?()
+            return
+        }
         let quantity = HKQuantity(unit: HKUnit.kilocalorie(), doubleValue: kiloCalories)
         let sample = HKQuantitySample(type: type, quantity: quantity, start: start, end: end)
-        workoutBuilder?.add([sample]) { _, error in
+        builder.add([sample]) { _, error in
             if let error = error { print("Error adding energy sample: \(error.localizedDescription)") }
+            completion?()
         }
     }
 

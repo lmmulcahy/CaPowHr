@@ -12,6 +12,8 @@
     <array>
         <string>workout-processing</string>
     </array>
+    <key>CaPowHrAppGroup</key>
+    <string>$(CAPOWHR_APP_GROUP)</string>
     <key>StravaClientId</key>
     <string>$(STRAVA_CLIENT_ID)</string>
     <key>StravaClientSecret</key>

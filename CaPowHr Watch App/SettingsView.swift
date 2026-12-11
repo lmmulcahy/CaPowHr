@@ -8,7 +8,7 @@ struct SettingsView: View {
     @AppStorage(AppSettings.distanceUnitKey) private var distanceUnit: String = DistanceUnit.miles.rawValue
     @AppStorage(AppSettings.workoutSaveModeKey) private var workoutSaveMode: String = WorkoutSaveMode.askEveryTime.rawValue
     @AppStorage(AppSettings.fitExportEnabledKey) private var fitExportEnabled: Bool = false
-    @AppStorage(AppSettings.calorieSourceKey) private var calorieSource: String = CalorieSource.appleWatch.rawValue
+    @AppStorage(AppSettings.calorieSourceKey) private var calorieSource: String = CalorieSource.power.rawValue
     
     private var heartRateSourceBinding: Binding<HeartRateSource> {
         Binding(
@@ -46,7 +46,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.navigationLink)
 
-                Text((CalorieSource(rawValue: calorieSource) ?? .appleWatch).explanation)
+                Text(CalorieSource.resolve(storedRawValue: calorieSource).explanation)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.leading)

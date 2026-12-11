@@ -24,7 +24,10 @@ struct CaPowHrComplicationProvider: TimelineProvider {
     private func currentEntry() -> CaPowHrComplicationEntry {
         // The extension runs in its own process; the watch app mirrors
         // lastWorkoutType into this App Group (see AppSettings.lastWorkoutType).
-        let defaults = UserDefaults(suiteName: "group.com.MulcahyHeavyIndustries.CaPowHr")
+        // The group comes from the build, as in the watch app's AppIdentity
+        // (this target doesn't compile watch-app files).
+        let group = Bundle.main.object(forInfoDictionaryKey: "CaPowHrAppGroup") as? String
+        let defaults = group.flatMap { $0.isEmpty || $0.contains("$(") ? nil : UserDefaults(suiteName: $0) }
         let raw = defaults?.string(forKey: "lastWorkoutType") ?? "indoorCycle"
         let title: String
         switch raw {
